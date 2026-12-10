@@ -9,7 +9,7 @@ import Foundation
 
 public enum KnownErrors {
 
-    enum ErrorCode: String {
+    public enum ErrorCode: String, CaseIterable, Sendable {
 
         case unknown = "CoreNetwork.KnownErrors.ErrorCode.unknown"
 
@@ -23,7 +23,8 @@ public enum KnownErrors {
         case mimeTypeNotValid = "CoreNetwork.KnownErrors.ErrorCode.mimeTypeNotValid"
         case responseContentDataUnavailable = "CoreNetwork.KnownErrors.ErrorCode.responseContentDataUnavailable"
 
-        var code: String {
+        /// The short code carried by ``ApiError/errorCode``, for example `ERROR-6`.
+        public var code: String {
             switch self {
             case .unknown:
                 return "ERROR-0"
@@ -49,7 +50,7 @@ public enum KnownErrors {
             }
         }
 
-        var message: String {
+        public var message: String {
             switch self {
             case .unknown:
                 return "Unknown API error"
@@ -75,7 +76,7 @@ public enum KnownErrors {
         }
     }
 
-    enum StatusCode: Int, CustomDebugStringConvertible {
+    public enum StatusCode: Int, CustomDebugStringConvertible, Sendable {
 
         case badRequest = 400
         case unauthorized = 401
@@ -96,7 +97,7 @@ public enum KnownErrors {
         case gatewayTimeout = 504
         case httpVersionNotSupported = 505
 
-        var debugDescription: String {
+        public var debugDescription: String {
             switch self {
             case .badRequest:
                 return "\(rawValue) Bad Request"

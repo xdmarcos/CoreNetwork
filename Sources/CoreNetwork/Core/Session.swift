@@ -7,7 +7,8 @@
 
 import Foundation
 
-public protocol Session {
+/// Performs requests for ``ApiClient``. Shared across concurrency domains, so it must be `Sendable`.
+public protocol Session: Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
     func dataTaskPublisher(for request: URLRequest) -> URLSession.DataTaskPublisher
 }

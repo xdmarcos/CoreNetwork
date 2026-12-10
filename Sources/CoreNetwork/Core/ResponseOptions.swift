@@ -7,19 +7,19 @@
 
 import Foundation
 
-public protocol DataDecoder {
+public protocol DataDecoder: Sendable {
     func decode<T: Decodable>(_ type: T.Type, from: Data) throws -> T
 }
 
 extension JSONDecoder: DataDecoder {}
 
-public protocol ResponseOptions {
+public protocol ResponseOptions: Sendable {
     var decoder: DataDecoder { get }
     var successStatusCodeRange: ClosedRange<Int> { get }
     var mimeTypes: [CoreHTTPMimeType]? { get }
 }
 
-public struct ResponseOptionsImpl: ResponseOptions, CustomDebugStringConvertible {
+public struct ResponseOptionsImpl: ResponseOptions, CustomDebugStringConvertible, Sendable {
     public let decoder: DataDecoder
     public let successStatusCodeRange: ClosedRange<Int>
     public let mimeTypes: [CoreHTTPMimeType]?

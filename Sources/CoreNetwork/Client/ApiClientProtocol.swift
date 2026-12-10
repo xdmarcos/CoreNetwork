@@ -8,16 +8,17 @@
 import Combine
 import Foundation
 
-public protocol ApiClientProtocol {
+/// Sends requests with async/await or Combine. Clients are shared across concurrency domains.
+public protocol ApiClientProtocol: Sendable {
     var session: Session { get }
 
-    func asyncRequest<T: Decodable>(endpoint: EndpointProvider, responseModel: T.Type) async throws -> T
+    func asyncRequest<T: Decodable>(endpoint: EndpointProvider, responseModel: T.Type) async throws -> sending T
     func asyncRequest<T: Decodable>(
         endpoint: EndpointProvider,
         responseModel: T.Type,
         requestOptions: RequestOptions,
         responseOptions: ResponseOptions
-    ) async throws -> T
+    ) async throws -> sending T
 
     func combineRequest<T: Decodable>(endpoint: EndpointProvider, responseModel: T.Type) -> AnyPublisher<T, ApiError>
     func combineRequest<T: Decodable>(

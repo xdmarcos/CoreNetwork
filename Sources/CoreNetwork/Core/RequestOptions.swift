@@ -7,7 +7,7 @@
 
 import Foundation
 
-public protocol DataEncoder {
+public protocol DataEncoder: Sendable {
     func encode<T>(_ value: T) throws -> Data where T : Encodable
 }
 
@@ -29,12 +29,12 @@ public extension Encodable {
     }
 }
 
-public protocol RequestOptions {
+public protocol RequestOptions: Sendable {
     var encoder: DataEncoder? { get }
     var mimeType: CoreHTTPMimeType? { get }
 }
 
-public struct RequestOptionsImpl: RequestOptions, CustomDebugStringConvertible {
+public struct RequestOptionsImpl: RequestOptions, CustomDebugStringConvertible, Sendable {
 
     public let encoder: DataEncoder?
     public let mimeType: CoreHTTPMimeType?

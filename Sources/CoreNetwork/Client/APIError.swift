@@ -7,32 +7,42 @@
 
 import Foundation
 
+/// A failed request: the HTTP status (0 when there was no response), a short code and a message.
 public struct ApiError: Error, CustomDebugStringConvertible {
 
-    let statusCode: Int
-    let errorCode: String
-    let message: String
-    let originalError: Error?
+    /// The HTTP status code, or 0 when the failure happened before a response arrived.
+    public let statusCode: Int
+    /// A short code such as `ERROR-6`; see ``knownError`` for CoreNetwork's own codes.
+    public let errorCode: String
+    public let message: String
+    /// The underlying error, for example a `URLError` or a `DecodingError`.
+    public let originalError: Error?
 
-    init(statusCode: Int = 0, errorCode: String, message: String, originalError: Error? = nil) {
+    public init(statusCode: Int = 0, errorCode: String, message: String, originalError: Error? = nil) {
         self.statusCode = statusCode
         self.errorCode = errorCode
         self.message = message
         self.originalError = originalError
     }
 
-    init(statusCode: Int = 0, apiError: ApiError, originalError: Error? = nil) {
+    public init(statusCode: Int = 0, apiError: ApiError, originalError: Error? = nil) {
         self.statusCode = statusCode
         self.errorCode = apiError.errorCode
         self.message = apiError.message
         self.originalError = originalError
     }
 
-    init(statusCode: Int = 0, customError: KnownErrors.ErrorCode, originalError: Error? = nil) {
+    public init(statusCode: Int = 0, customError: KnownErrors.ErrorCode, originalError: Error? = nil) {
         self.statusCode = statusCode
         self.errorCode = customError.code
         self.message = customError.message
         self.originalError = originalError
+    }
+
+    /// The CoreNetwork error this is, or `nil` for a code that came from elsewhere (for example a
+    /// server's error body).
+    public var knownError: KnownErrors.ErrorCode? {
+        KnownErrors.ErrorCode.allCases.first { $0.code == errorCode }
     }
 
     var errorCodeNumber: String {

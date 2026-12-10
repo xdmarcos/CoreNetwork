@@ -30,7 +30,7 @@ extension RequestInterceptor {
 }
 
 /// Outcome of determination whether retry is necessary.
-public enum RetryResult {
+public enum RetryResult: Sendable {
     /// Retry should be attempted immediately.
     case retry
     /// Retry should be attempted after the associated `TimeInterval`.
@@ -63,7 +63,7 @@ extension RetryResult {
 }
 
 /// Stores all state associated with a `URLRequest` being adapted.
-public struct RequestAdapterState {
+public struct RequestAdapterState: Sendable {
     /// The `UUID` of the `Request` associated with the `URLRequest` to adapt.
     public let requestID: UUID
 

@@ -7,7 +7,9 @@
 
 import Foundation
 
-public protocol EndpointProvider {
+/// Describes one request. Endpoints are passed to ``ApiClient``, which runs off the caller's actor,
+/// so they must be `Sendable`: compute `body` and `multipart` on demand rather than storing them.
+public protocol EndpointProvider: Sendable {
 
     var scheme: CoreHTTPScheme { get }
     var baseURL: String { get }
