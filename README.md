@@ -5,6 +5,7 @@ A small networking layer on top of `URLSession`, with async/await and Combine.
 - **Endpoints as values:** each request is an `EndpointProvider`, usually an enum with one case per call.
 - **Typed answers:** responses are checked (status code, MIME type) and decoded into your `Decodable` model.
 - **One error type:** every failure is an `ApiError` with the HTTP status, a short code and the underlying error.
+- **Interceptors:** adapt every request (for example, add a fresh token) and retry failed ones.
 - **Mockable:** view models depend on `ApiClientProtocol`; the client sends through a replaceable `Session`.
 - **Swift 6 ready:** strict concurrency; one client can be shared across tasks and actors.
 
@@ -23,7 +24,7 @@ A small networking layer on top of `URLSession`, with async/await and Combine.
 Swift Package Manager:
 
 ```swift
-.package(url: "https://github.com/xdmarcos/CoreNetwork.git", from: "2.0.0")
+.package(url: "https://github.com/xdmarcos/CoreNetwork.git", from: "2.1.0")
 ```
 
 Then add `CoreNetwork` to your target's dependencies.
@@ -64,6 +65,7 @@ enum StopsEndpoint: EndpointProvider {
     case stop(id: Int)
     case search(text: String)
     case addFavorite(NewFavorite, token: String)
+    case deleteFavorite(id: Int, token: String)
 
     var scheme: CoreHTTPScheme { .https }
     var baseURL: String { "api.example.com" }   // the host only: no scheme, no path
@@ -73,6 +75,7 @@ enum StopsEndpoint: EndpointProvider {
         case .stop(let id): "/v1/stops/\(id)"
         case .search: "/v1/stops"
         case .addFavorite: "/v1/favorites"
+        case .deleteFavorite(let id, _): "/v1/favorites/\(id)"
         }
     }
 
@@ -80,19 +83,13 @@ enum StopsEndpoint: EndpointProvider {
         switch self {
         case .stop, .search: .get
         case .addFavorite: .post
+        case .deleteFavorite: .delete
         }
     }
 
     var authorization: CoreHTTPAuthorizationMethod? {
         switch self {
-        case .addFavorite(_, let token): .bearer(token: token)
-        default: nil
-        }
-    }
-
-    var headers: [CoreHTTPHeaderKey: String]? {
-        switch self {
-        case .addFavorite: [.contentType: CoreHTTPMimeType.json.rawValue]   // not added for you
+        case .addFavorite(_, let token), .deleteFavorite(_, let token): .bearer(token: token)
         default: nil
         }
     }
@@ -104,19 +101,17 @@ enum StopsEndpoint: EndpointProvider {
         }
     }
 
-    var body: [String: Any]? {   // computed on demand: endpoints must be Sendable
+    var encodableBody: (any Encodable & Sendable)? {   // sent as JSON
         switch self {
-        case .addFavorite(let favorite, _): favorite.toDictionary
+        case .addFavorite(let favorite, _): favorite
         default: nil
         }
     }
-
-    var mockFile: String? { nil }
-    var multipart: Multipart? { nil }
 }
 ```
 
-`.stop(id: 523)` becomes `GET https://api.example.com/v1/stops/523`.
+`.stop(id: 523)` becomes `GET https://api.example.com/v1/stops/523`. Only `scheme`, `baseURL`, `path` and
+`method` are required; the other properties default to `nil`.
 
 How the endpoint turns into a `URLRequest`:
 
@@ -126,10 +121,36 @@ How the endpoint turns into a `URLRequest`:
 | `method` | The HTTP method |
 | `headers` | The request's headers |
 | `authorization` | The `Authorization` header, e.g. `Bearer <token>`; also `.basic`, `.digest`, `.aws` |
-| `body` | The HTTP body, serialized as JSON; `Encodable.toDictionary` turns a model into this dictionary |
+| `multipart` | A `multipart/form-data` body, with its `Content-Type` and `Content-Length` |
+| `encodableBody` | A JSON body, encoded with `RequestOptions.encoder` (a `JSONEncoder` by default) |
+| `body` | A JSON body from a dictionary, serialized with `JSONSerialization` |
 | — | `Accept`, from `RequestOptions.mimeType` (JSON by default) |
 
-`Content-Type` isn't set for a JSON body: add it in `headers`, as above.
+The body is the first of `multipart`, `encodableBody` and `body` that isn't `nil`. A JSON body is sent
+with `Content-Type: application/json` unless `headers` set another `Content-Type`.
+
+`mockFile` isn't used by CoreNetwork; it's kept so 2.0 endpoints compile, and will be removed in 3.0.
+
+### Uploading files: `Multipart`
+
+```swift
+case uploadPhoto(stopID: Int, photo: Data)
+
+var multipart: Multipart? {
+    switch self {
+    case .uploadPhoto(let stopID, let photo):
+        var form = Multipart()
+        form.append("\(stopID)", withName: "stopID")
+        form.append(fileData: photo, withName: "photo", fileName: "stop.jpg", mimeType: .jpeg)
+        return form
+    default:
+        return nil
+    }
+}
+```
+
+`append(fileURL:withName:)` adds a file from disk, named after it and typed by its extension; it throws if
+the file can't be read. `Multipart` is a `Sendable` value, so it's safe to build inside the endpoint.
 
 ### MVVM: await the client from a view model
 
@@ -190,6 +211,20 @@ be `Sendable`: the result is returned as `sending`.
 request. It fails with an `ApiError` whose `knownError` is `.unknown` and whose `originalError` is a
 `URLError` with code `.cancelled`.
 
+### Answers without a body: `EmptyResponse`
+
+For a `204 No Content`, or any answer you don't need to read, pass `EmptyResponse.self`:
+
+```swift
+_ = try await apiClient.asyncRequest(
+    endpoint: StopsEndpoint.deleteFavorite(id: 7, token: token),
+    responseModel: EmptyResponse.self
+)
+```
+
+The status code is still checked. The body and its MIME type are ignored, so an empty answer succeeds.
+Any other model still needs a body to decode.
+
 ### Combine
 
 ```swift
@@ -237,7 +272,7 @@ let stop = try await apiClient.asyncRequest(
 | Option | Default | Effect |
 |---|---|---|
 | `RequestOptions.mimeType` | `.json` | Sent as the `Accept` header; `nil` sends none |
-| `RequestOptions.encoder` | `JSONEncoder()` | Not used by `ApiClient`; pass it to `toDictionary(encoder:)` to build a `body` |
+| `RequestOptions.encoder` | `JSONEncoder()` | Encodes the endpoint's `encodableBody` |
 | `ResponseOptions.decoder` | `JSONDecoder()` | Decodes the response body |
 | `ResponseOptions.successStatusCodeRange` | `200...299` | A status outside it fails |
 | `ResponseOptions.mimeTypes` | `[.json]` | The response's MIME type must be one of them; `nil` accepts any |
@@ -265,6 +300,68 @@ configuration.waitsForConnectivity = false
 let apiClient = ApiClient(session: SessionImpl(configuration: configuration))
 ```
 
+### Interceptors: adapt and retry
+
+Give the client a `RequestInterceptor` to change every request before it's sent and to decide whether a
+failed one is sent again. Both methods have defaults (pass the request through; don't retry), so
+implement only what you need:
+
+```swift
+import CoreNetwork
+import Foundation
+
+/// Your own token storage.
+protocol TokenStore: Sendable {
+    var current: String { get }
+    func refresh(completion: @escaping (Bool) -> Void)
+}
+
+final class AuthInterceptor: RequestInterceptor, Sendable {
+    private let tokens: any TokenStore
+
+    init(tokens: any TokenStore) {
+        self.tokens = tokens
+    }
+
+    func adapt(_ urlRequest: URLRequest, using state: RequestAdapterState,
+               completion: @escaping (Result<URLRequest, Error>) -> Void) {
+        var request = urlRequest
+        request.setValue("Bearer \(tokens.current)", forHTTPHeaderField: "Authorization")
+        completion(.success(request))
+    }
+
+    func retry(_ request: URLRequest, using state: RequestRetryState, dueTo error: Error,
+               completion: @escaping (RetryResult) -> Void) {
+        guard let apiError = error as? ApiError else { return completion(.doNotRetry) }   // always an ApiError
+
+        switch apiError.knownError {
+        case .unauthorized where state.retryCount == 0:
+            tokens.refresh { refreshed in completion(refreshed ? .retry : .doNotRetry) }
+        case .statusCodeNotAllowed where apiError.statusCode == 503 && state.retryCount < 2:
+            completion(.retryWithDelay(2))
+        default:
+            completion(.doNotRetry)
+        }
+    }
+}
+
+let apiClient = ApiClient(interceptor: AuthInterceptor(tokens: tokens))
+```
+
+For every request, async or Combine, the client:
+
+1. builds the `URLRequest` from the endpoint once; if that fails, nothing is sent;
+2. calls `adapt` before each attempt. If adapting fails, the request fails with that error;
+3. sends it; after any failure (transport, status, MIME type or decoding), calls `retry` with the `ApiError`;
+4. on `.retry` sends again (adapting again), on `.retryWithDelay(seconds)` waits first, on `.doNotRetry`
+   fails with the attempt's error, and on `.doNotRetryWithError(error)` fails with that error.
+
+The retrier decides when to stop: `RequestRetryState.retryCount` is 0 after the first attempt fails, 1 after
+the first retry fails, and so on. `requestID` is the same in every adapt and retry call of one request.
+The older `adapt(_:for:completion:)` and `retry(_:for:dueTo:completion:)` still work; the `using:` variants
+call them by default. Call each completion handler exactly once, from any thread. Cancelling the calling
+task while waiting to retry ends the request with an `ApiError` whose `originalError` is a `CancellationError`.
+
 ### Errors
 
 Every failure is an `ApiError`:
@@ -281,7 +378,7 @@ Every failure is an `ApiError`:
 |---|---|---|
 | `.unknown` | `ERROR-0` | Transport failure (offline, timeout, cancelled…); see `originalError` |
 | `.decodingData` | `ERROR-1` | The body doesn't decode into the model; `originalError` is the `DecodingError` |
-| `.encodingBody` | `ERROR-2` | The endpoint's `body` can't be serialized as JSON |
+| `.encodingBody` | `ERROR-2` | The endpoint's `encodableBody` or `body` can't be encoded as JSON; `originalError` has the cause |
 | `.invalidResponse` | `ERROR-4` | Not an HTTP response, or it has no MIME type to check |
 | `.urlComponents` | `ERROR-5` | The endpoint can't form a URL |
 | `.statusCodeNotAllowed` | `ERROR-6` | Status outside the success range (other than 401 and 403) |
@@ -335,16 +432,20 @@ let stop = try await client.asyncRequest(endpoint: StopsEndpoint.stop(id: 523), 
 `URLProtocol` subclass in a `URLSessionConfiguration` and pass it to `SessionImpl(configuration:)`;
 the package's own tests do this in `Tests/CoreNetworkTests/StubURLProtocol.swift`.
 
-## Known limitations
+## What's new in 2.1
 
-- **Multipart:** `Multipart` has no public initializer or methods, so apps can't build one yet.
-  Return `nil` from `multipart`.
-- **Interceptors:** `RequestInterceptor`, `RequestAdapter`, `RequestRetrier` and `RetryResult` are
-  public, but `ApiClient` doesn't call them. To add headers or retry, wrap `ApiClient` or your `Session`.
-- **`mockFile`:** required by `EndpointProvider` but not used. Return `nil`.
-- **Empty answers:** every request decodes a model, so a response without a body (for example
-  `204 No Content`) fails: with `invalidResponse` under the default options, since it has no MIME type,
-  or with `responseContentDataUnavailable` when `mimeTypes` is `nil`.
+Nothing that compiled with 2.0 breaks.
+
+- `ApiClient(session:interceptor:)` calls a `RequestInterceptor` to adapt and retry requests; the new
+  `retry(_:using:dueTo:completion:)` receives a `RequestRetryState` with the request's ID and retry count.
+- `EndpointProvider.encodableBody` sends a model as JSON, encoded with `RequestOptions.encoder`.
+- JSON bodies get `Content-Type: application/json` unless the endpoint sets one.
+- `Multipart` can be built by apps, and its body is correct: in 2.0 every read added another closing
+  boundary, the `Content-Length` didn't match the body, and the part headers were misspelled.
+- `EmptyResponse` for answers without a body.
+- Optional endpoint properties default to `nil`; `mockFile` is no longer needed.
+- A `body` dictionary that isn't valid JSON (for example, one holding a `Date`) fails with `encodingBody`
+  instead of crashing.
 
 ## Migrating from 1.x
 

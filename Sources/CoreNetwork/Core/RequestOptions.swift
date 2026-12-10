@@ -30,7 +30,9 @@ public extension Encodable {
 }
 
 public protocol RequestOptions: Sendable {
+    /// Encodes the endpoint's ``EndpointProvider/encodableBody``; `nil` uses a `JSONEncoder`.
     var encoder: DataEncoder? { get }
+    /// Sent as the `Accept` header; `nil` sends none.
     var mimeType: CoreHTTPMimeType? { get }
 }
 

@@ -43,4 +43,22 @@ struct ApiClientCombineTests {
 
         #expect(error.knownError == .urlComponents)
     }
+
+    @Test("EmptyResponse accepts an empty answer that has no MIME type")
+    func emptyResponse() async throws {
+        let host = "combine-empty.test"
+        let session = StubURLProtocol.session(host: host, reply: .init(body: Data(), statusCode: 204, mimeType: nil))
+        let client = ApiClient(session: session)
+        let publisher = client.combineRequest(
+            endpoint: TestEndpoint(baseURL: host, method: .delete),
+            responseModel: EmptyResponse.self
+        )
+
+        var answers: [EmptyResponse] = []
+        for try await answer in publisher.values {
+            answers.append(answer)
+        }
+
+        #expect(answers == [EmptyResponse()])
+    }
 }

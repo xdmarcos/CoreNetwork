@@ -132,4 +132,64 @@ struct ApiClientTests {
         #expect(names == Array(repeating: "Abente y Lago", count: 8))
         #expect(session.requests.count == 8)
     }
+
+    @Test("A model body is encoded with the request options' encoder")
+    func usesOptionsEncoder() async throws {
+        let session = StubSession()
+        let client = ApiClient(session: session)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+
+        _ = try await client.asyncRequest(
+            endpoint: BodyEndpoint(model: NewFavorite(stopID: 523, displayName: "Home")),
+            responseModel: Stop.self,
+            requestOptions: RequestOptionsImpl(encoder: encoder),
+            responseOptions: ResponseOptionsImpl()
+        )
+
+        let request = try #require(session.requests.first)
+        let body = try #require(request.httpBody?.jsonDictionary)
+        #expect(body == ["stop_id": 523, "display_name": "Home"])
+    }
+
+    @Test("EmptyResponse accepts an empty answer that has no MIME type")
+    func emptyResponse() async throws {
+        let client = ApiClient(session: StubSession(.success(.init(body: Data(), statusCode: 204, mimeType: nil))))
+
+        let answer = try await client.asyncRequest(endpoint: MinimalEndpoint(), responseModel: EmptyResponse.self)
+
+        #expect(answer == EmptyResponse())
+    }
+
+    @Test("EmptyResponse ignores whatever body comes back")
+    func emptyResponseIgnoresBody() async throws {
+        let client = ApiClient(session: StubSession(.success(.init(body: Data("<p>ok</p>".utf8), mimeType: "text/html"))))
+
+        let answer = try await client.asyncRequest(endpoint: MinimalEndpoint(), responseModel: EmptyResponse.self)
+
+        #expect(answer == EmptyResponse())
+    }
+
+    @Test("EmptyResponse still fails on a status outside the success range")
+    func emptyResponseChecksStatus() async throws {
+        let client = ApiClient(session: StubSession(.success(.init(body: Data(), statusCode: 500, mimeType: nil))))
+
+        let error = try await #require(throws: ApiError.self) {
+            try await client.asyncRequest(endpoint: MinimalEndpoint(), responseModel: EmptyResponse.self)
+        }
+
+        #expect(error.statusCode == 500)
+        #expect(error.knownError == .statusCodeNotAllowed)
+    }
+
+    @Test("Other models still fail on an empty answer, as in 2.0")
+    func emptyAnswerForModel() async throws {
+        let client = ApiClient(session: StubSession(.success(.init(body: Data(), statusCode: 204, mimeType: nil))))
+
+        let error = try await #require(throws: ApiError.self) {
+            try await client.asyncRequest(endpoint: MinimalEndpoint(), responseModel: Stop.self)
+        }
+
+        #expect(error.knownError == .invalidResponse)
+    }
 }

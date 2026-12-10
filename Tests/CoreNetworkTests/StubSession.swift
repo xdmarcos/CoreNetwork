@@ -3,19 +3,35 @@ import Combine
 import Foundation
 import os
 
-/// A ``Session`` that answers every request with one scripted reply and records the requests.
+/// A ``Session`` that answers requests with scripted replies, in order, and records the requests.
+/// The last reply answers every request after it.
 final class StubSession: Session {
     struct Reply: Sendable {
         var body = Data(#"{"name":"Abente y Lago"}"#.utf8)
         var statusCode = 200
-        var mimeType = "application/json"
+        /// `nil` sends no `Content-Type`.
+        var mimeType: String? = "application/json"
+
+        func response(for url: URL) -> HTTPURLResponse {
+            HTTPURLResponse(
+                url: url,
+                statusCode: statusCode,
+                httpVersion: "HTTP/1.1",
+                headerFields: mimeType.map { ["Content-Type": "\($0); charset=utf-8"] } ?? [:]
+            )!
+        }
     }
 
-    private let reply: Result<Reply, URLError>
+    private let replies: [Result<Reply, URLError>]
     private let recorded = OSAllocatedUnfairLock<[URLRequest]>(initialState: [])
 
     init(_ reply: Result<Reply, URLError> = .success(Reply())) {
-        self.reply = reply
+        self.replies = [reply]
+    }
+
+    init(replies: [Result<Reply, URLError>]) {
+        precondition(!replies.isEmpty, "A stub needs at least one reply")
+        self.replies = replies
     }
 
     var requests: [URLRequest] { recorded.withLock { $0 } }
@@ -31,14 +47,11 @@ final class StubSession: Session {
     }
 
     private func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
-        recorded.withLock { $0.append(request) }
-        let reply = try reply.get()
-        let response = HTTPURLResponse(
-            url: request.url!,
-            statusCode: reply.statusCode,
-            httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "\(reply.mimeType); charset=utf-8"]
-        )!
-        return (reply.body, response)
+        let index = recorded.withLock {
+            $0.append(request)
+            return $0.count - 1
+        }
+        let reply = try replies[min(index, replies.count - 1)].get()
+        return (reply.body, reply.response(for: request.url!))
     }
 }
